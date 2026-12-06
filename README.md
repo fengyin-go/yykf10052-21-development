@@ -16,7 +16,9 @@
 │   └── vite.config.ts        dev server 配置（open: false）
 ├── backend/                  FastAPI（Python） 后端
 │   ├── app/routers/resource.py  通用查询/导出/登记/动作接口
+│   ├── app/routers/reverification.py  补验签章定位与补验编排接口
 │   ├── app/services/<key>.py    每个模块独立领域逻辑
+│   ├── app/services/reverification.py  R20/R21 补验定位、资格、凭据和来源快照
 │   ├── app/services/base.py     共享服务骨架
 │   └── app/store.py          内存数据仓库与示例数据
 ├── .gitignore
@@ -70,6 +72,40 @@ npm run dev
 | 批量签章 | `batch` | 批量签章 | 批次编号、任务数量、完成条数 |
 | 链上存证 | `notarize` | 存证 | 存证编号、交易哈希、存证时间 |
 | 额度管理 | `limit` | 额度 | 额度编号、日剩余量、月剩余量 |
+
+## 补验签章定位（R20/R21 验收场景）
+
+在通用签名结果之外，新增独立的补验领域服务 `app/services/reverification.py` 与路由 `app/routers/reverification.py`，前端入口为侧边栏“补验定位”（`/reverification`）。
+
+核心检索接口：
+
+```http
+GET /api/reverification/locations
+    ?certificate_no=CERT-REV-SAME
+    &start_time=2026-12-01T10:00:00+08:00
+    &end_time=2026-12-01T10:00:59+08:00
+    &verify_conclusion=验签通过
+    &result_no=R20
+    &time_field=any
+```
+
+兼容路径：`GET /api/signature-locations`、`GET /api/result/locate`，也支持 `POST /api/reverification/locations/search`。检索会合并专用补验定位表和既有 `result` 模块中的签名结果投影；从通用签名结果发起受理时，会先物化为专用定位记录。时间字段支持 `any`（当前/更正后/更正前保留时间任一命中）、`current`（更正后）和 `original`（更正前原时间）。同一证书同一分钟的 R20、R21 不会按证书或时间去重，各自返回独立结果编号和查找凭证。
+
+编排接口包括：
+
+- `POST /api/reverification/scenario/seed`：载入 R20/R21、R22 未确认来源、R30 独立轮次及两项 R20 独立资格。
+- `POST /api/reverification/cases`：提交补验受理；可不传 `evidence_id`，表示补验员未指定时间凭据。
+- `POST /api/reverification/evidence`：登记先前时间戳、更正证明、迟到证明或新补送凭据。
+- `POST /api/reverification/qualifications` / `.../{id}/approve`：登记并批准“旧时间复核”和“更正后取证”两项独立资格。
+- `POST /api/reverification/cases/{id}/select-evidence`：显式锁定唯一采用来源；旧凭据采用原时间，更正后凭据采用更正时间。
+- `POST /api/timestamp/reverification-continue`：时间戳服务凭 `lookup_credential`（如 `BV-LOOKUP-R20`）续办。
+- `GET /api/reverification/review-queue`：待复核清单。
+- `POST /api/reverification/cases/{id}/review`：复核通过后案件生效并冻结来源快照。
+- `POST /api/reverification/cases/{id}/interrupt` / `/recover`：模拟迟到证明导致中断及恢复；定位数据持久化，恢复后仍可按结果编号和原时间区间检索。
+- `POST /api/reverification/cases/{id}/new-round`：原补验生效后登记另一轮证明；原案件的 `adoption` 与 `source_snapshot` 不被改写。
+- `POST /api/reverification/cases/{id}/actions`：兼容工作台统一动作契约（`{"action":"时间戳续办","values":{...}}`），支持中文动作名；场景初始化还提供 `/api/reverification/setup`、`/scenario/load` 等别名。
+
+关键不变量由 `backend/tests/test_reverification.py` 覆盖：未选定已确认来源时续办返回 `ok:false` 且状态为“时间戳补验待核”；未确认来源不能与迟到文件拼成已补验；详情只关联一个实际采用的时间/凭据；R20/R21 始终保留两条；独立轮次可检索且已生效结果保留当时来源。
 
 ## 约定
 

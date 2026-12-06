@@ -10,6 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.routers import ROUTERS
+from app.routers.reverification import router as reverification_router
 from app.store import store
 
 app = FastAPI(title="签名网关", version="1.0.0")
@@ -33,6 +34,10 @@ def overview() -> dict[str, object]:
     """运营概览：把各业务模块的待处理量汇总成看板卡片。"""
     return store.overview()
 
+
+# 补验定位路由包含 /api/reverification/locations 等两段式路径，
+# 必须先于通用 /api/{module}/{entry_id} 资源路由注册。
+app.include_router(reverification_router)
 
 # 资源路由含 /api/{module}，必须放在 health / overview 之后注册，
 # 否则固定路径会被动态路径抢先匹配。
